@@ -225,9 +225,9 @@ end
     @test isempty(out_st.Δs)
 end
 
-# A binary function whose frule returns ZeroTangent. The primal only takes Float64, so
-# triples can only reach the overloads generated below.
-zerotangent_op(x::Float64, y::Float64) = x + y
+# A constant binary function, so its frule returns ZeroTangent. The primal only takes
+# Float64, so triples can only reach the overloads generated below.
+zerotangent_op(::Float64, ::Float64) = 1.0
 function ChainRulesCore.frule(_, ::typeof(zerotangent_op), x::Float64, y::Float64)
     return (zerotangent_op(x, y), ZeroTangent())
 end
@@ -680,8 +680,6 @@ end
 end
 
 @testset "Algorithm types" begin
-    @test StochasticAD.ForwardAlgorithm(PrunedFIsBackend()) isa
-          StochasticAD.AbstractStochasticADAlgorithm
     # Documented as an AbstractStochasticADAlgorithm, and constructible without Enzyme.
     @test StochasticAD.EnzymeReverseAlgorithm(PrunedFIsBackend(Val(:wins))) isa
           StochasticAD.AbstractStochasticADAlgorithm

@@ -18,14 +18,6 @@ const backends_smoothed = [
     StrategyWrapperFIsBackend(SmoothedFIsBackend(), StochasticAD.TwoSidedStrategy())
 ]
 
-# A binary function whose frule returns ZeroTangent (no ChainRules rule does this for real
-# inputs). The primal only takes Float64, so triples can only reach the generated overloads.
-zerotangent_op(x::Float64, y::Float64) = x + y
-function ChainRulesCore.frule(_, ::typeof(zerotangent_op), x::Float64, y::Float64)
-    return (zerotangent_op(x, y), ZeroTangent())
-end
-StochasticAD.define_triple_overload(Tuple{typeof(zerotangent_op), Real, Real})
-
 @testset "Distributions w.r.t. continuous parameter" begin
     for backend in vcat(backends,
         backends_smoothed,
@@ -232,6 +224,14 @@ end
     @test StochasticAD.delta(out_st) ≈ 0
     @test isempty(out_st.Δs)
 end
+
+# A binary function whose frule returns ZeroTangent. The primal only takes Float64, so
+# triples can only reach the overloads generated below.
+zerotangent_op(x::Float64, y::Float64) = x + y
+function ChainRulesCore.frule(_, ::typeof(zerotangent_op), x::Float64, y::Float64)
+    return (zerotangent_op(x, y), ZeroTangent())
+end
+StochasticAD.define_triple_overload(Tuple{typeof(zerotangent_op), Real, Real})
 
 @testset "Binary frule returning ZeroTangent with two triples" begin
     st = stochastic_triple(0.5)

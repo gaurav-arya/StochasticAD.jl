@@ -464,6 +464,45 @@ end
     end
 end
 
+@testset "Pruned couple with a custom Δ_func" begin
+    rng_state = copy(StochasticAD.RNG)
+    copy!(StochasticAD.RNG, Xoshiro(1))
+    try
+        # Strengths: |w|·Δ_func = (2, 1.5) under :weights, wins·Δ_func = (1, 3) under :wins.
+        # The second perturbation is kept w.p. 3/7 or 3/4; its weight is divided by that.
+        Δ_func = (Δ, _, _) -> float(sum(abs, Δ))
+        for (mode, prob2, weight1, weight2) in ((Val(:weights), 3 / 7, 3.5, 7 / 6),
+            (Val(:wins), 3 / 4, 8.0, 2 / 3))
+            backend = PrunedFIsBackend(mode)
+            Δs0 = StochasticAD.create_Δs(backend, Int)
+            new_Δs(Δ, w) = StochasticAD.similar_new(Δs0, Δ, w)
+            new_pair() = (new_Δs(1, 2.0), new_Δs(3, 0.5))
+            @test_throws "requires out_rep" StochasticAD.couple(new_pair(); Δ_func)
+            n = 10_000
+            outcomes = map(1:n) do _
+                Δs = StochasticAD.couple(new_pair(); Δ_func, out_rep = (0, 0))
+                only(perturbations(Δs))
+            end
+            weights1 = [o.weight for o in outcomes if o.Δ == (1, 0)]
+            weights2 = [o.weight for o in outcomes if o.Δ == (0, 3)]
+            @test length(weights1) + length(weights2) == n
+            @test all(≈(weight1), weights1)
+            @test all(≈(weight2), weights2)
+            @test abs(length(weights2) / n - prob2) < 4.5 * sqrt(prob2 * (1 - prob2) / n)
+            seen = []
+            recording_Δ_func = (Δ, _, out_rep) -> (push!(seen, (Δ, out_rep)); 1.0)
+            out_rep = [0, 0, 0]
+            Δs1 = new_Δs(1, 2.0)
+            StochasticAD.couple((Δs1, map(Δ -> 5Δ, Δs1), new_Δs(3, 0.5));
+                Δ_func = recording_Δ_func, out_rep)
+            @test Set(first.(seen)) == Set([(1, 5, 0), (0, 0, 3)])
+            @test all(s -> last(s) === out_rep, seen)
+        end
+    finally
+        copy!(StochasticAD.RNG, rng_state)
+    end
+end
+
 @testset "Getting information about stochastic triples" begin
     for backend in vcat(backends,
         backends_smoothed)

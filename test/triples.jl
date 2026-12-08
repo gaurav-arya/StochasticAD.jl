@@ -282,6 +282,21 @@ end
     dict = Dict(event1 => 1)
     dict[event2] = 2
     @test length(dict) == 1
+
+    # tag::Any: hash must still infer UInt so Dictionary lookups infer
+    h = UInt(5)
+    @test (@inferred hash(event1, h)) isa UInt
+    @test hash(event1, h) == hash(event1.tag, h)
+
+    Δs_dict = StochasticAD.similar_new(
+        StochasticAD.create_Δs(DictFIsBackend(), Int),
+        1,
+        1.0
+    )
+    event = first(Δs_dict.active)
+
+    @test (@inferred getindex(Δs_dict.dict, event)) == 1
+    @test (@inferred StochasticAD.derivative_contribution(Δs_dict)) == 1.0
 end
 
 @testset "PrunedFIs cached empty state" begin

@@ -37,7 +37,7 @@ end
 function Base.isequal(event1::InfinitesimalEvent, event2::InfinitesimalEvent)
     isequal(event1.tag, event2.tag)
 end
-Base.hash(event::InfinitesimalEvent, hsh::UInt) = hash(event.tag, hsh)
+Base.hash(event::InfinitesimalEvent, hsh::UInt) = hash(event.tag, hsh)::UInt
 Base.:isless(event1::InfinitesimalEvent, event2::InfinitesimalEvent) = event1 < event2
 
 """

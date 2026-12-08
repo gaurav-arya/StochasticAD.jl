@@ -765,3 +765,73 @@ end
         @test rand() == expected
     end
 end
+
+# `rand(rng)` is always 0.99, so `rand(rng, Bernoulli(q))` with q < 0.99 is 0 with one
+# alternative Δ = 1 of weight δ / (1 - q), and the estimates below are exact.
+struct ConstantRNG <: Random.AbstractRNG end
+Random.rand(::ConstantRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float64}}) = 0.99
+
+@testset "DictFIs event identity" begin
+    rng = ConstantRNG()
+    backend = DictFIsBackend()
+    function estimate_and_events(f)
+        n_active = Ref(0)
+        g(p) = (out = f(p); n_active[] = length(out.Δs.active); out)
+        return derivative_estimate(g, 0.3; backend), n_active[]
+    end
+    w = 1 / 0.7
+
+    # Perturbations from different backend states must not share event identifiers.
+    two_draws(path) = p -> rand(rng, Bernoulli(path(p))) + rand(rng, Bernoulli(p / 2))
+    for path in (p -> zero(p) + p, p -> one(p) * p, p -> sum([0.0, p]),
+        p -> convert(typeof(p), 0.0) + p, smooth_triple)
+        estimate, events = estimate_and_events(two_draws(path))
+        @test isapprox(estimate, w + 0.5 / 0.85; rtol = 1e-12)
+        @test events == 2
+    end
+    draw(i, p) = rand(rng, Bernoulli((i / 10) * (isodd(i) ? p : zero(p) + p)))
+    f_many(p) = sum(draw(i, p) for i in 1:6)
+    @test isapprox(derivative_estimate(f_many, 0.3; backend),
+        sum((i / 10) / (1 - 0.03i) for i in 1:6); rtol = 1e-12)
+
+    DM = StochasticAD.DictFIsModule
+    Δs_a = DM.new_perturbation(1.0, 0.5, DM.DictFIsState())
+    Δs_b = DM.new_perturbation(1.0, 0.25, DM.DictFIsState(false))
+    combined = StochasticAD.combine((Δs_a, Δs_b))
+    @test length(combined.active) == 2
+    @test derivative_contribution(combined) == 0.75
+    @test length(StochasticAD.couple((Δs_a, Δs_b)).active) == 2
+    st1 = stochastic_triple(0.3; backend)
+    st2 = stochastic_triple(0.6; backend)
+    sum12 = StochasticAD.propagate((a, b) -> a + b,
+        rand(rng, Bernoulli(st1)), rand(rng, Bernoulli(st2)))
+    @test length(sum12.Δs.active) == 2
+    @test isapprox(derivative_contribution(sum12), w + 1 / 0.4; rtol = 1e-12)
+
+    # One event reaching the output through two branches stays one event.
+    function branches(p)
+        x = rand(rng, Bernoulli(p))
+        return (x + 1) + 2x
+    end
+    estimate, events = estimate_and_events(branches)
+    @test isapprox(estimate, 3w; rtol = 1e-12)
+    @test events == 1
+    # Distinct events with equal values and weights stay distinct (merged: 3w).
+    function twins(p)
+        a = rand(rng, Bernoulli(p))
+        b = rand(rng, Bernoulli(p))
+        return a * b + (a + b)
+    end
+    estimate, events = estimate_and_events(twins)
+    @test isapprox(estimate, 2w; rtol = 1e-12)
+    @test events == 2
+    # Identity survives mapping, conversion to float and propagate.
+    function mapped(p)
+        x = rand(rng, Bernoulli(p))
+        s, t = StochasticAD.propagate(a -> (a, 2a), x)
+        return 3x + float(x) + s + t
+    end
+    estimate, events = estimate_and_events(mapped)
+    @test isapprox(estimate, 7w; rtol = 1e-12)
+    @test events == 1
+end

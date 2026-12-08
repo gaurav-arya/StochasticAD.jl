@@ -25,8 +25,13 @@ mutable struct DictFIsState
     DictFIsState(valid = true) = new(0, valid)
 end
 
+# Event identifiers are unique within a process.
+const EVENT_TAG_COUNTER = Threads.Atomic{Int64}(0)
+
+new_event_tag() = Threads.atomic_add!(EVENT_TAG_COUNTER, 1) + 1
+
 struct InfinitesimalEvent
-    tag::Any # unique identifier
+    tag::Int64 # unique identifier
     w::Float64 # weight (infinitesimal probability wε) 
 end
 
@@ -102,8 +107,7 @@ end
 ### Create a new perturbation with infinitesimal probability
 
 function new_perturbation(Δ::V, w::Real, state::DictFIsState) where {V}
-    state.tag_count += 1
-    event = InfinitesimalEvent(state.tag_count, w)
+    event = InfinitesimalEvent(new_event_tag(), w)
     active = iszero(event.w) ? Indices{InfinitesimalEvent}() : Indices([event])
     _dictfis(Dictionary([event], [Δ]), active, state)
 end

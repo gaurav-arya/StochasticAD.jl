@@ -155,7 +155,7 @@ function propagate(f,
 
     primal_args = structural_map(get_value, args)
     input_args = keep_deltas isa Val{false} ? primal_args : structural_map(strip_Δs, args)
-    # Only `args` are perturbed; captured triples are rejected above (up to a small depth).
+    # Only `args` are perturbed; captured triples are rejected above on a best-effort basis.
     out = f(input_args...)
     val = structural_map(value, out)
     # TODO: what does the only_vals do in the below and why?

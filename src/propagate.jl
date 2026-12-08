@@ -46,7 +46,9 @@ end
 # so their perturbations would be silently dropped. Arrays, tuples, boxes and nested structs
 # are searched up to a small depth; element types that cannot hold a triple are skipped.
 _may_hold_triple(::Type{<:StochasticTriple}) = true
-_may_hold_triple(::Type{<:Union{Number, AbstractString, Symbol, Char}}) = false
+function _may_hold_triple(T::Type{<:Union{Number, AbstractString, Symbol, Char}})
+    !isconcretetype(T)
+end
 function _may_hold_triple(T::Type)
     isconcretetype(T) || return true
     isbitstype(T) && return any(_may_hold_triple, fieldtypes(T))
@@ -60,7 +62,7 @@ function _captures_triple(x, depth = 0)
         return isdefined(x, :contents) && _captures_triple(x.contents, depth + 1)
     elseif x isa AbstractArray
         _may_hold_triple(eltype(x)) || return false
-        return any(y -> _captures_triple(y, depth + 1), x)
+        return any(i -> isassigned(x, i) && _captures_triple(x[i], depth + 1), eachindex(x))
     elseif x isa Union{Tuple, NamedTuple}
         return any(y -> _captures_triple(y, depth + 1), x)
     elseif x isa Union{Module, Type, DataType}
@@ -77,8 +79,9 @@ Propagates `args` through a function `f`, handling stochastic triples by indepen
 and the alternatives, rather than by inspecting the internals of `f` (which may possibly be unsupported by `StochasticAD`).
 Currently handles deterministic functions `f` with any input and output that is `fmap`-able by `Functors.jl`.
 If `f` has a continuously differentiable component, provide `keep_deltas = Val(true)`.
-Stochastic triples must reach `f` through `args`: if `f` captures one (e.g. a closure over a
-stochastic triple), an `ArgumentError` is thrown, since its perturbations could not be propagated.
+Stochastic triples must reach `f` through `args`; a triple captured by `f` is not propagated.
+As a best-effort check, `propagate` throws an `ArgumentError` when it finds a captured triple
+in closure variables, `Core.Box`es, arrays, tuples or struct fields, up to a small nesting depth.
 
 This functionality is orthogonal to dispatch: the idea is for this function to be the "backend" for operator 
 overloading rules based on dispatch. For example:
@@ -152,7 +155,7 @@ function propagate(f,
 
     primal_args = structural_map(get_value, args)
     input_args = keep_deltas isa Val{false} ? primal_args : structural_map(strip_Δs, args)
-    # f may not close over stochastic triples (checked above), so only `args` are perturbed.
+    # Only `args` are perturbed; captured triples are rejected above (up to a small depth).
     out = f(input_args...)
     val = structural_map(value, out)
     # TODO: what does the only_vals do in the below and why?

@@ -647,6 +647,8 @@ end
             StochasticAD.propagate(x -> h(x, c[1]), b)),
         p -> (b = rand(Bernoulli(p)); c = HoldsTriple(rand(Bernoulli(p)));
             StochasticAD.propagate(x -> h(x, c.x), b)),
+        p -> (b = rand(Bernoulli(p)); c = Real[rand(Bernoulli(p))];
+            StochasticAD.propagate(x -> h(x, c[1]), b)),
         boxed)
     for f in captures
         @test_throws ArgumentError derivative_estimate(f, 0.5)
@@ -660,6 +662,14 @@ end
     @test derivative_estimate(
         p -> StochasticAD.propagate(i -> length(strs[i]), 1 + rand(Bernoulli(p))), 0.5) isa
           Real
+    # unassigned slots (here inside a Dict's storage, or of an undef array) are skipped
+    cfg = Dict(:a => 1, :b => "x")
+    @test derivative_estimate(
+        p -> StochasticAD.propagate(x -> x + cfg[:a], rand(Bernoulli(p))), 0.5) isa Real
+    buf = Vector{Any}(undef, 2)
+    buf[1] = 1.0
+    @test derivative_estimate(
+        p -> StochasticAD.propagate(x -> x + length(buf), rand(Bernoulli(p))), 0.5) isa Real
 end
 
 @testset "zero'ing of Inf/NaN (#79)" begin

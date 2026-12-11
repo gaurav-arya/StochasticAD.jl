@@ -225,6 +225,21 @@ end
     @test isempty(out_st.Δs)
 end
 
+# A constant binary function, so its frule returns ZeroTangent. The primal only takes
+# Float64, so triples can only reach the overloads generated below.
+zerotangent_op(::Float64, ::Float64) = 1.0
+function ChainRulesCore.frule(_, ::typeof(zerotangent_op), x::Float64, y::Float64)
+    return (zerotangent_op(x, y), ZeroTangent())
+end
+StochasticAD.define_triple_overload(Tuple{typeof(zerotangent_op), Real, Real})
+
+@testset "Binary frule returning ZeroTangent with two triples" begin
+    st = stochastic_triple(0.5)
+    out_st = zerotangent_op(st, st) # threw UndefVarError
+    @test StochasticAD.value(out_st) == 1.0
+    @test iszero(StochasticAD.delta(out_st))
+end
+
 @testset "Unary functions converting type to fixed instance" begin
     for val in [0.5, 1]
         st = stochastic_triple(val)
@@ -764,4 +779,10 @@ end
         derivative_estimate(f, 0.3)
         @test rand() == expected
     end
+end
+
+@testset "Algorithm types" begin
+    # Documented as an AbstractStochasticADAlgorithm, and constructible without Enzyme.
+    @test StochasticAD.EnzymeReverseAlgorithm(PrunedFIsBackend(Val(:wins))) isa
+          StochasticAD.AbstractStochasticADAlgorithm
 end

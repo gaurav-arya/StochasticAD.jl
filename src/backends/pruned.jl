@@ -234,7 +234,7 @@ end
 function StochasticAD.couple(
         FIs::Type{<:PrunedFIs}, Δs_all; rep = StochasticAD.get_rep(FIs, Δs_all),
         out_rep = nothing, Δ_func = nothing, kwargs...)
-    state = get_pruned_state(Δs_all; rep, Δ_func)
+    state = get_pruned_state(Δs_all; rep, Δ_func, out_rep)
     Δ_coupled = StochasticAD.structural_map(pruned_value, Δs_all) # TODO: perhaps a performance optimization possible here
     PrunedFIs(Δ_coupled, state)
 end

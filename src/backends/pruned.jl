@@ -115,13 +115,17 @@ isapproxzero(Δs::PrunedFIs) = isempty(Δs) || isapprox(Δs.Δ, zero(Δs.Δ))
 _is_cached_empty(Δs::PrunedFIs) = Δs.state === _empty_state(Δs.state.pruning_mode)
 function pruned_value(Δs::PrunedFIs{V}) where {V}
     isempty(Δs) ?
-        (_is_cached_empty(Δs) ? Δs.Δ : StochasticAD.structural_map(zero, Δs.Δ)) : Δs.Δ
+    (_is_cached_empty(Δs) ? Δs.Δ : StochasticAD.structural_map(zero, Δs.Δ)) : Δs.Δ
 end
 pruned_value(Δs::PrunedFIs{<:Real}) = isempty(Δs) ? zero(Δs.Δ) : Δs.Δ
-pruned_value(Δs::PrunedFIs{<:Tuple}) = isempty(Δs) ?
+function pruned_value(Δs::PrunedFIs{<:Tuple})
+    isempty(Δs) ?
     (_is_cached_empty(Δs) ? Δs.Δ : zero.(Δs.Δ)) : Δs.Δ
-pruned_value(Δs::PrunedFIs{<:AbstractArray}) = isempty(Δs) ?
+end
+function pruned_value(Δs::PrunedFIs{<:AbstractArray})
+    isempty(Δs) ?
     (_is_cached_empty(Δs) ? Δs.Δ : zero.(Δs.Δ)) : Δs.Δ
+end
 
 StochasticAD.derivative_contribution(Δs::PrunedFIs) = pruned_value(Δs) * Δs.state.weight
 function StochasticAD.perturbations(Δs::PrunedFIs)

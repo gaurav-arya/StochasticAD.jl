@@ -1,12 +1,5 @@
 # Stochastic optimizations with discrete randomness
 
-```@setup random_walk
-import Pkg
-Pkg.activate("../../../tutorials/toy_optimizations")
-Pkg.develop(path="../../..")
-Pkg.instantiate()
-```
-
 In this tutorial, we solve two stochastic optimization problems using `StochasticAD` where the optimization objective is formed using discrete distributions. We will need the following packages:
 ```@example optimizations
 using Distributions # defines several supported discrete distributions 

@@ -1,12 +1,5 @@
 # Random walk
 
-```@setup random_walk
-import Pkg
-Pkg.activate("../../../tutorials")
-Pkg.develop(path="../../..")
-Pkg.instantiate()
-```
-
 In this tutorial, we differentiate a random walk over the integers using `StochasticAD`. We will need the following packages,
 
 ```@example random_walk

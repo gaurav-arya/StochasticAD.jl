@@ -22,16 +22,7 @@ differentiable Kalman filter.
 
 ### Package dependencies
 
-```@setup particle_filter
-import Pkg
-Pkg.activate("../../../tutorials")
-Pkg.develop(path="../../..")
-Pkg.instantiate()
-```
-
 ```@example particle_filter
-# activate tutorial project file
-
 # load dependencies
 using StochasticAD
 using Distributions

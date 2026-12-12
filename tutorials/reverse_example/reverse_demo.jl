@@ -1,11 +1,6 @@
 #text # Simple reverse mode example 
 
-#text ```@setup random_walk
-#text import Pkg
-#text Pkg.activate("../../../tutorials")
-#text Pkg.develop(path="../../..")
-#text Pkg.instantiate()
-#text
+#text ```@setup reverse_demo
 #text import Random 
 #text Random.seed!(1234)
 #text ```

@@ -58,8 +58,7 @@ function _iszero_value(value)
     all(iszero, StochasticAD.structural_iterate(value))
 end
 
-_isactive(event::InfinitesimalEvent, value) =
-    !iszero(event.w) && !_iszero_value(value)
+_isactive(event::InfinitesimalEvent, value) = !iszero(event.w) && !_iszero_value(value)
 
 function _active_index(events, values)
     active = Indices{InfinitesimalEvent}(sizehint = length(events))
@@ -125,8 +124,10 @@ end
 
 Base.isempty(Δs::DictFIs) = isempty(Δs.active)
 Base.length(Δs::DictFIs) = length(Δs.active)
-Base.iszero(Δs::DictFIs) = isempty(Δs) ||
-                            all(_iszero_value(Δs.dict[event]) for event in Δs.active)
+function Base.iszero(Δs::DictFIs)
+    isempty(Δs) ||
+        all(_iszero_value(Δs.dict[event]) for event in Δs.active)
+end
 function StochasticAD.derivative_contribution(Δs::DictFIs{V}) where {V}
     sum((Δs.dict[event] * event.w for event in Δs.active), init = zero(V) * 0.0)
 end

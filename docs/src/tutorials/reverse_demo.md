@@ -4,12 +4,7 @@ EditURL = "../../../tutorials/reverse_example/reverse_demo.jl"
 
 # Simple reverse mode example
 
-```@setup random_walk
-import Pkg
-Pkg.activate("../../../tutorials")
-Pkg.develop(path="../../..")
-Pkg.instantiate()
-
+```@setup reverse_demo
 import Random
 Random.seed!(1234)
 ```

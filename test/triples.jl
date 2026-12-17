@@ -759,6 +759,120 @@ end
     end
 end
 
+struct HoldsTriple{T}
+    x::T
+end
+
+@testset "propagate with stochastic triples captured by f" begin
+    propagate = StochasticAD.propagate
+    p = 0.4
+    function nonzero_events(st)
+        events = filter(q -> !iszero(q.Δ), collect(perturbations(st)))
+        return Dict(q.state => q.Δ for q in events)
+    end
+
+    # `g` calls propagate, `ref` is the same program in plain triple arithmetic. Both use
+    # the same b and c, so they must agree on every event that the backend keeps.
+    function test_same_events(g, ref)
+        for backend in backends, _ in 1:50
+
+            st, st_ref = stochastic_triple(p; backend) do p
+                b, c = rand(Bernoulli(p)), rand(Bernoulli(p))
+                g(b, c), ref(b, c)
+            end
+            @test StochasticAD.value(st) == StochasticAD.value(st_ref)
+            @test nonzero_events(st) == nonzero_events(st_ref)
+        end
+    end
+
+    function boxed(b, c)
+        f = x -> x + c
+        c = 2c   # reassigning a captured variable stores it in a Core.Box
+        return propagate(f, b)
+    end
+    @testset "what holds the captured triple" begin
+        test_same_events((b, c) -> propagate(x -> x + c, b), +)
+        test_same_events((b, c) -> (t = (c, 1); propagate(x -> x + t[1], b)), +)
+        test_same_events((b, c) -> (s = HoldsTriple(c); propagate(x -> x + s.x, b)), +)
+        test_same_events((b, c) -> (v = Real[c]; propagate(x -> x + v[1], b)), +)
+        test_same_events(boxed, (b, c) -> b + 2c)
+    end
+
+    branch(b, c) = propagate(x -> x > 0 ? b + 5 : 3b + c, b)
+    @testset "event shared by the argument and the capture" begin
+        test_same_events((b, c) -> propagate(x -> x - b, b), (b, c) -> b - b)
+        test_same_events((b, c) -> (k = b + c; propagate(x -> (x + 1) * k, b)),
+            (b, c) -> (b + 1) * (b + c))
+        test_same_events(branch, (b, c) -> b * (b + 5) + (1 - b) * (3b + c))
+    end
+
+    @testset "unbiased when events are pruned" begin
+        for backend in backends
+            derivs = [derivative_estimate(p; backend) do p
+                          branch(rand(Bernoulli(p)), rand(Bernoulli(p)))
+                      end
+                      for _ in 1:40_000]
+            # E[branch(b, c)] = 6p + (1 - p)p; the tolerance is at least 8 standard errors
+            @test mean(derivs)≈7 - 2p rtol=5e-2
+        end
+    end
+
+    @testset "buffers reused by f" begin
+        nums, buf = zeros(2), Real[0, 0]
+        # the buffer has also held triples outside of f
+        test_same_events(
+            (b, c) -> (buf .= c; s = sum(buf); s + propagate(x -> (buf .= x; sum(buf)), b)),
+            (b, c) -> 2c + 2b)
+        # f returns its buffer, which the alternative runs overwrite
+        test_same_events((b, c) -> sum(propagate(x -> (nums .= x; nums), b)), (b, c) -> 2b)
+        test_same_events((b, c) -> sum(propagate(x -> (buf .= x + c; buf), b)),
+            (b, c) -> 2 * (b + c))
+    end
+
+    @testset "smoothed backends" begin
+        for backend in backends_smoothed, _ in 1:10
+
+            st, st_ref = stochastic_triple(p; backend) do p
+                b, c = rand(Bernoulli(p)), rand(Bernoulli(p))
+                k = b + c
+                deriv = δ -> only(δ) * StochasticAD.value(k)
+                propagate(x -> (x + 1) * k, b; deriv), (b + 1) * k
+            end
+            @test StochasticAD.value(st) == StochasticAD.value(st_ref)
+            @test derivative_contribution(st) ≈ derivative_contribution(st_ref)
+        end
+    end
+
+    @testset "captured triple with another tag" begin
+        Δs = StochasticAD.similar_new(StochasticAD.create_Δs(DictFIsBackend(), Int), 1, 1.0)
+        x = StochasticAD.StochasticTriple{0}(0, 0, Δs)
+        c = StochasticAD.StochasticTriple{1}(0, 0, Δs)
+        @test_throws ArgumentError propagate(x -> x + c, x)
+        # also when only an alternative run returns it
+        @test_throws ArgumentError propagate(x -> x > 0 ? c : 0, x)
+    end
+
+    @testset "event shared with the argument, without cancellation" begin
+        for backend in backends
+            Δs = StochasticAD.similar_new(StochasticAD.create_Δs(backend, Int), 1, 1.0)
+            b = StochasticAD.StochasticTriple{0}(0, 0, Δs)
+            # b moves from 0 to 1; the outputs move from 1e20 * 0 to 1.0 and from log(1) to 0.0
+            @test derivative_contribution(propagate(x -> x > 0 ? 1.0 : 1e20 * b, b)) == 1
+            @test derivative_contribution(propagate(x -> x > 0 ? 0.0 : log(1 - b), b)) == 0
+        end
+    end
+
+    @testset "values of different types on DictFIsBackend" begin
+        Δs = StochasticAD.create_Δs(DictFIsBackend(), Int)
+        new_event() = StochasticAD.similar_new(Δs, 1, 1.0)
+        b1, b2, c = (StochasticAD.StochasticTriple{0}(0, 0, new_event()) for _ in 1:3)
+        x = b1 + 2b2
+        pick(x) = x == 1 ? 1 : x == 2 ? 0.5 : c
+        @test derivative_contribution(propagate(pick, x)) == 2.5
+        @test derivative_contribution(Real[c, 1, 0.5][1 + x]) == 2.5
+    end
+end
+
 @testset "zero'ing of Inf/NaN (#79)" begin
     st = stochastic_triple(0.5)
     st_zero = zero(1 / zero(st))

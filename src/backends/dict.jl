@@ -200,7 +200,8 @@ function StochasticAD.combine(FIs::Type{<:DictFIs}, Δs_all;
         return DictFIs{V}(rep.state)
     end
 
-    Δs_combined_dict = Dictionary{InfinitesimalEvent, typeof(first_value)}()
+    V = mapreduce(StochasticAD.valtype, promote_type, Δs_iter)
+    Δs_combined_dict = Dictionary{InfinitesimalEvent, V}()
     for Δs in StochasticAD.structural_iterate(Δs_all)
         for event in Δs.active
             if haskey(Δs_combined_dict, event)

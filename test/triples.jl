@@ -848,6 +848,28 @@ end
         x = StochasticAD.StochasticTriple{0}(0, 0, Δs)
         c = StochasticAD.StochasticTriple{1}(0, 0, Δs)
         @test_throws ArgumentError propagate(x -> x + c, x)
+        # also when only an alternative run returns it
+        @test_throws ArgumentError propagate(x -> x > 0 ? c : 0, x)
+    end
+
+    @testset "event shared with the argument, without cancellation" begin
+        for backend in backends
+            Δs = StochasticAD.similar_new(StochasticAD.create_Δs(backend, Int), 1, 1.0)
+            b = StochasticAD.StochasticTriple{0}(0, 0, Δs)
+            # b moves from 0 to 1; the outputs move from 1e20 * 0 to 1.0 and from log(1) to 0.0
+            @test derivative_contribution(propagate(x -> x > 0 ? 1.0 : 1e20 * b, b)) == 1
+            @test derivative_contribution(propagate(x -> x > 0 ? 0.0 : log(1 - b), b)) == 0
+        end
+    end
+
+    @testset "values of different types on DictFIsBackend" begin
+        Δs = StochasticAD.create_Δs(DictFIsBackend(), Int)
+        new_event() = StochasticAD.similar_new(Δs, 1, 1.0)
+        b1, b2, c = (StochasticAD.StochasticTriple{0}(0, 0, new_event()) for _ in 1:3)
+        x = b1 + 2b2
+        pick(x) = x == 1 ? 1 : x == 2 ? 0.5 : c
+        @test derivative_contribution(propagate(pick, x)) == 2.5
+        @test derivative_contribution(Real[c, 1, 0.5][1 + x]) == 2.5
     end
 end
 

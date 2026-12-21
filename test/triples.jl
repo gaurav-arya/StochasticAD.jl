@@ -2,7 +2,9 @@ using StochasticAD
 using Test
 using Distributions
 using ForwardDiff
+using LinearAlgebra: dot, mul!
 using OffsetArrays
+using PreallocationTools
 using ChainRulesCore
 using Random
 using Zygote
@@ -866,6 +868,43 @@ end
         test_same_events((b, c) -> sum(propagate(x -> (nums .= x; nums), b)), (b, c) -> 2b)
         test_same_events((b, c) -> sum(propagate(x -> (buf .= x + c; buf), b)),
             (b, c) -> 2 * (b + c))
+    end
+
+    @testset "PreallocationTools caches" begin
+        A = [1 2; 3 4]
+        work(k, x) = mul!(get_tmp(k, x), A, x)
+        # program with the cache k, the same program without caches, d/dp of its mean
+        programs = [
+            # work buffer in f
+            ((k, b, c) -> propagate(x -> sum(abs2, work(k, x)), [b, c]),
+                (b, c) -> sum(abs2, A * [b, c]), 30 + 56p),
+            # f returns its buffer
+            ((k, b, c) -> sum(abs2, propagate(x -> work(k, x), [b, c])),
+                (b, c) -> sum(abs2, A * [b, c]), 30 + 56p),
+            # the cache is also used outside of f
+            ((k, b, c) -> sum(work(k, [b, c])) * propagate(x -> sum(work(k, x)), [b, c]),
+                (b, c) -> sum(A * [b, c])^2, 52 + 96p),
+            # f writes a captured triple to the cache
+            ((k, b, c) -> propagate(x -> sum(work(k, x .* c)), [b, 1]),
+                (b, c) -> sum(A * [b * c, c]), 6 + 8p),
+            # f reads a captured buffer of triples
+            ((k, b, c) -> (t = work(k, [c, 1 - c]); propagate(x -> dot(x, t), [b, 1 - b])),
+                (b, c) -> dot([b, 1 - b], A * [c, 1 - c]), -3)
+        ]
+        caches = (() -> DiffCache(zeros(2)), LazyBufferCache)
+        for new_cache in caches, (g, ref, exact) in programs
+
+            k = new_cache()
+            test_same_events((b, c) -> g(k, b, c), ref)
+            for backend in backends
+                derivs = [derivative_estimate(p; backend) do p
+                              g(k, rand(Bernoulli(p)), rand(Bernoulli(p)))
+                          end
+                          for _ in 1:10_000]
+                # the tolerance is at least 5 standard errors
+                @test mean(derivs)≈exact rtol=5e-2
+            end
+        end
     end
 
     @testset "smoothed backends" begin

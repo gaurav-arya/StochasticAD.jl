@@ -596,6 +596,45 @@ end
     end
 end
 
+@testset "Pruned couple with a custom Δ_func" begin
+    rng_state = copy(StochasticAD.RNG)
+    copy!(StochasticAD.RNG, Xoshiro(1))
+    try
+        # Strengths: |w|·Δ_func = (2, 1.5) under :weights, wins·Δ_func = (1, 3) under :wins.
+        # The second perturbation is kept w.p. 3/7 or 3/4; its weight is divided by that.
+        Δ_func = (Δ, _, _) -> float(sum(abs, Δ))
+        for (mode, prob2, weight1, weight2) in ((Val(:weights), 3 / 7, 3.5, 7 / 6),
+            (Val(:wins), 3 / 4, 8.0, 2 / 3))
+            backend = PrunedFIsBackend(mode)
+            Δs0 = StochasticAD.create_Δs(backend, Int)
+            new_Δs(Δ, w) = StochasticAD.similar_new(Δs0, Δ, w)
+            new_pair() = (new_Δs(1, 2.0), new_Δs(3, 0.5))
+            @test_throws "requires out_rep" StochasticAD.couple(new_pair(); Δ_func)
+            n = 10_000
+            outcomes = map(1:n) do _
+                Δs = StochasticAD.couple(new_pair(); Δ_func, out_rep = (0, 0))
+                only(perturbations(Δs))
+            end
+            weights1 = [o.weight for o in outcomes if o.Δ == (1, 0)]
+            weights2 = [o.weight for o in outcomes if o.Δ == (0, 3)]
+            @test length(weights1) + length(weights2) == n
+            @test all(≈(weight1), weights1)
+            @test all(≈(weight2), weights2)
+            @test abs(length(weights2) / n - prob2) < 4.5 * sqrt(prob2 * (1 - prob2) / n)
+            seen = []
+            recording_Δ_func = (Δ, _, out_rep) -> (push!(seen, (Δ, out_rep)); 1.0)
+            out_rep = [0, 0, 0]
+            Δs1 = new_Δs(1, 2.0)
+            StochasticAD.couple((Δs1, map(Δ -> 5Δ, Δs1), new_Δs(3, 0.5));
+                Δ_func = recording_Δ_func, out_rep)
+            @test Set(first.(seen)) == Set([(1, 5, 0), (0, 0, 3)])
+            @test all(s -> last(s) === out_rep, seen)
+        end
+    finally
+        copy!(StochasticAD.RNG, rng_state)
+    end
+end
+
 @testset "Getting information about stochastic triples" begin
     for backend in vcat(backends,
         backends_smoothed)
@@ -914,4 +953,74 @@ end
     # Documented as an AbstractStochasticADAlgorithm, and constructible without Enzyme.
     @test StochasticAD.EnzymeReverseAlgorithm(PrunedFIsBackend(Val(:wins))) isa
           StochasticAD.AbstractStochasticADAlgorithm
+end
+
+# `rand(rng)` is always 0.99, so `rand(rng, Bernoulli(q))` with q < 0.99 is 0 with one
+# alternative Δ = 1 of weight δ / (1 - q), and the estimates below are exact.
+struct ConstantRNG <: Random.AbstractRNG end
+Random.rand(::ConstantRNG, ::Random.SamplerTrivial{Random.CloseOpen01{Float64}}) = 0.99
+
+@testset "DictFIs event identity" begin
+    rng = ConstantRNG()
+    backend = DictFIsBackend()
+    function estimate_and_events(f)
+        n_active = Ref(0)
+        g(p) = (out = f(p); n_active[] = length(out.Δs.active); out)
+        return derivative_estimate(g, 0.3; backend), n_active[]
+    end
+    w = 1 / 0.7
+
+    # Perturbations from different backend states must not share event identifiers.
+    two_draws(path) = p -> rand(rng, Bernoulli(path(p))) + rand(rng, Bernoulli(p / 2))
+    for path in (p -> zero(p) + p, p -> one(p) * p, p -> sum([0.0, p]),
+        p -> convert(typeof(p), 0.0) + p, smooth_triple)
+        estimate, events = estimate_and_events(two_draws(path))
+        @test isapprox(estimate, w + 0.5 / 0.85; rtol = 1e-12)
+        @test events == 2
+    end
+    draw(i, p) = rand(rng, Bernoulli((i / 10) * (isodd(i) ? p : zero(p) + p)))
+    f_many(p) = sum(draw(i, p) for i in 1:6)
+    @test isapprox(derivative_estimate(f_many, 0.3; backend),
+        sum((i / 10) / (1 - 0.03i) for i in 1:6); rtol = 1e-12)
+
+    DM = StochasticAD.DictFIsModule
+    Δs_a = DM.new_perturbation(1.0, 0.5, DM.DictFIsState())
+    Δs_b = DM.new_perturbation(1.0, 0.25, DM.DictFIsState(false))
+    combined = StochasticAD.combine((Δs_a, Δs_b))
+    @test length(combined.active) == 2
+    @test derivative_contribution(combined) == 0.75
+    @test length(StochasticAD.couple((Δs_a, Δs_b)).active) == 2
+    st1 = stochastic_triple(0.3; backend)
+    st2 = stochastic_triple(0.6; backend)
+    sum12 = StochasticAD.propagate((a, b) -> a + b,
+        rand(rng, Bernoulli(st1)), rand(rng, Bernoulli(st2)))
+    @test length(sum12.Δs.active) == 2
+    @test isapprox(derivative_contribution(sum12), w + 1 / 0.4; rtol = 1e-12)
+
+    # One event reaching the output through two branches stays one event.
+    function branches(p)
+        x = rand(rng, Bernoulli(p))
+        return (x + 1) + 2x
+    end
+    estimate, events = estimate_and_events(branches)
+    @test isapprox(estimate, 3w; rtol = 1e-12)
+    @test events == 1
+    # Distinct events with equal values and weights stay distinct (merged: 3w).
+    function twins(p)
+        a = rand(rng, Bernoulli(p))
+        b = rand(rng, Bernoulli(p))
+        return a * b + (a + b)
+    end
+    estimate, events = estimate_and_events(twins)
+    @test isapprox(estimate, 2w; rtol = 1e-12)
+    @test events == 2
+    # Identity survives mapping, conversion to float and propagate.
+    function mapped(p)
+        x = rand(rng, Bernoulli(p))
+        s, t = StochasticAD.propagate(a -> (a, 2a), x)
+        return 3x + float(x) + s + t
+    end
+    estimate, events = estimate_and_events(mapped)
+    @test isapprox(estimate, 7w; rtol = 1e-12)
+    @test events == 1
 end
